@@ -74,14 +74,19 @@ async fn run() -> Result<()> {
         }
 
         Commands::Mcp(args) => {
-            use mcp::LnMarketsServer;
+            use mcp::{ApprovalPolicy, LnMarketsServer};
 
             // Load credentials (same as CLI commands)
             let credentials = config.get_credentials();
             let client = LnmClient::new(network, Some(credentials))?;
 
             // Create and run MCP server with configured services and safety mode
-            let server = LnMarketsServer::new(client, &args.services, args.allow_dangerous);
+            let policy = if args.allow_dangerous {
+                ApprovalPolicy::TrustClient
+            } else {
+                ApprovalPolicy::AskUser
+            };
+            let server = LnMarketsServer::new(client, network, &args.services, policy);
             server.run().await?;
         }
 

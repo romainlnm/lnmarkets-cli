@@ -116,15 +116,16 @@ Rules fire on **threshold crossing**, not while the condition holds — no spam.
 
 ## MCP Server
 
-Built-in [Model Context Protocol](https://modelcontextprotocol.io/) server over stdio.
+Built-in [Model Context Protocol](https://modelcontextprotocol.io/) server over stdio, for every perpetual market of LN Markets (`/v3/perp`, isolated margin).
 
 > [!WARNING]
-> MCP is local-first. Any connected agent uses the same API key permissions. Do not expose this server outside systems you control.
+> MCP is local-first. Any connected agent uses the same API key permissions. Create a key with only the permissions you need: without the withdrawal permission, no agent can withdraw. The `trade` tools need both the read and write permissions of isolated futures: the server reads the trade to show it to you.
 
 ```bash
 lnmarkets mcp                          # read-only (market, account)
-lnmarkets mcp -s all                   # all services, dangerous calls require acknowledged=true
-lnmarkets mcp -s all --allow-dangerous # autonomous mode
+lnmarkets mcp -s all                   # all services, you approve each trade and withdrawal
+lnmarkets mcp -s all --allow-dangerous # no approval asked by the server
+lnmarkets --testnet mcp -s all         # signet, with a signet API key
 ```
 
 Configure your MCP client:
@@ -145,14 +146,16 @@ Configure your MCP client:
 }
 ```
 
-| Service | Auth | Risk | Tools |
-|---|---|---|---|
-| `market` | No | None | `get_ticker` |
-| `account` | Yes | Read-only | `get_balance`, `list_trades` |
-| `trade` | Yes | Orders | `open_trade`, `close_trade`, `update_stoploss`, `update_takeprofit`, `add_margin` |
-| `funding` | Yes | Transfers | `deposit`, `withdraw` |
+| Service | Auth | Tools |
+|---|---|---|
+| `market` | No, but a configured key must be valid | `get_markets`, `get_ticker`, `get_candles` |
+| `account` | Yes | `get_account`, `list_trades`, `get_trade` |
+| `trade` | Yes | `open_trade`, `close_trade`, `cancel_trade`, `update_stoploss`, `update_takeprofit`, `remove_stoploss`, `remove_takeprofit`, `add_margin`, `cash_in` |
+| `funding` | Yes | `deposit`, `withdraw` |
 
-Default services: `market,account`. Dangerous tools require `acknowledged=true` unless `--allow-dangerous`.
+Default services: `market,account`.
+
+Before each `trade` tool and `withdraw`, the server shows you what will be sent and asks **you** for approval through your MCP client ([elicitation](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation)). A client that cannot ask gets a refusal. With `--allow-dangerous`, the only approval left is the one of your MCP client.
 
 ## Trading Daemon
 

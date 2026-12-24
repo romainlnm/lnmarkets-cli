@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use reqwest::{Client, Method, Response};
 use serde::{de::DeserializeOwned, Serialize};
+use serde_json::Value;
 use std::time::Duration;
 
 use crate::config::{Credentials, Network};
@@ -9,6 +10,30 @@ use super::error::ApiError;
 
 const API_VERSION: &str = "v3";
 const USER_AGENT: &str = concat!("lnmarkets-cli/", env!("CARGO_PKG_VERSION"));
+
+/// The API checks the signature against `JSON.stringify` of the parsed body, which
+/// writes `10.0` as `10`. Exponents (below 1e-5, above 2^53) would still differ.
+fn js_json(body: &impl Serialize) -> serde_json::Result<String> {
+    fn integral_floats_to_ints(value: &mut Value) {
+        const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+        match value {
+            Value::Number(number) if number.is_f64() => {
+                if let Some(float) = number.as_f64() {
+                    if float.fract() == 0.0 && float.abs() <= MAX_SAFE_INTEGER {
+                        *value = Value::from(float as i64);
+                    }
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(integral_floats_to_ints),
+            Value::Object(fields) => fields.values_mut().for_each(integral_floats_to_ints),
+            _ => {}
+        }
+    }
+
+    let mut value = serde_json::to_value(body)?;
+    integral_floats_to_ints(&mut value);
+    serde_json::to_string(&value)
+}
 
 #[derive(Debug, Clone)]
 pub struct LnmClient {
@@ -30,6 +55,15 @@ impl LnmClient {
             base_url: network.base_url().to_string(),
             credentials,
         })
+    }
+
+    #[cfg(test)]
+    pub fn with_base_url(self, base_url: String) -> Self {
+        Self { base_url, ..self }
+    }
+
+    pub fn has_credentials(&self) -> bool {
+        self.credentials.as_ref().is_some_and(Credentials::is_complete)
     }
 
     /// Make an authenticated request
@@ -99,7 +133,7 @@ impl LnmClient {
 
         // Build the data string for signature: either body JSON or query string
         let body_str = match body {
-            Some(b) => serde_json::to_string(b).context("Failed to serialize request body")?,
+            Some(b) => js_json(b).context("Failed to serialize request body")?,
             None => String::new(),
         };
 
@@ -124,14 +158,15 @@ impl LnmClient {
 
         let mut request = self.client
             .request(method, &url)
-            .header("Content-Type", "application/json")
             .header("LNM-ACCESS-KEY", api_key)
             .header("LNM-ACCESS-SIGNATURE", signature)
             .header("LNM-ACCESS-PASSPHRASE", passphrase)
             .header("LNM-ACCESS-TIMESTAMP", timestamp.to_string());
 
         if !body_str.is_empty() {
-            request = request.body(body_str);
+            request = request
+                .header("Content-Type", "application/json")
+                .body(body_str);
         }
 
         request.send().await.context("Failed to send request")
@@ -144,12 +179,26 @@ impl LnmClient {
         if !status.is_success() {
             // Try to parse error response
             if let Ok(api_error) = serde_json::from_str::<ApiError>(&body) {
-                anyhow::bail!("{}", api_error);
+                return Err(api_error.into());
             }
             anyhow::bail!("API error ({}): {}", status, body);
         }
 
         serde_json::from_str(&body)
             .with_context(|| format!("Failed to parse response: {}", body))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::js_json;
+
+    #[test]
+    fn numbers_are_written_as_javascript_does() {
+        let body = json!({ "a": 10.0, "b": 0.05, "c": [{ "d": -3.0 }], "e": 7 });
+
+        assert_eq!(js_json(&body).unwrap(), r#"{"a":10,"b":0.05,"c":[{"d":-3}],"e":7}"#);
     }
 }

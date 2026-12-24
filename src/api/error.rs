@@ -9,6 +9,15 @@ pub struct ApiError {
     pub message: Option<String>,
     #[serde(default)]
     pub error: Option<String>,
+    #[serde(default)]
+    pub status: Option<u16>,
+}
+
+impl ApiError {
+    /// The API rejected the request, so it had no effect. A 5xx says nothing about that.
+    pub fn is_refusal(&self) -> bool {
+        self.status.is_some_and(|status| (400..500).contains(&status))
+    }
 }
 
 impl fmt::Display for ApiError {

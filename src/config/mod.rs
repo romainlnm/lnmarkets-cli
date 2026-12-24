@@ -17,6 +17,12 @@ pub struct Credentials {
     pub passphrase: Option<String>,
 }
 
+impl Credentials {
+    pub fn is_complete(&self) -> bool {
+        self.api_key.is_some() && self.api_secret.is_some() && self.passphrase.is_some()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default = "default_network")]
@@ -46,7 +52,7 @@ impl Network {
     pub fn base_url(&self) -> &'static str {
         match self {
             Network::Mainnet => "https://api.lnmarkets.com",
-            Network::Testnet => "https://api.testnet4.lnmarkets.com",
+            Network::Testnet => "https://api.signet.lnmarkets.com",
         }
     }
 }
@@ -127,7 +133,6 @@ impl Config {
     }
 
     pub fn has_credentials(&self) -> bool {
-        let creds = self.get_credentials();
-        creds.api_key.is_some() && creds.api_secret.is_some() && creds.passphrase.is_some()
+        self.get_credentials().is_complete()
     }
 }

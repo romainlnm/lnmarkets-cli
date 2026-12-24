@@ -1,43 +1,57 @@
+use std::str::FromStr;
+
 use clap::Args;
 
 /// Service groups that can be exposed via MCP
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServiceGroup {
-    /// Market data (public, read-only): get_ticker
+    /// Market data (public, read-only)
     Market,
-    /// Account info (authenticated, read-only): get_balance, list_trades
+    /// Account and trades (authenticated, read-only)
     Account,
-    /// Trading operations (dangerous): open_trade, close_trade, update_stoploss, update_takeprofit, add_margin
+    /// Opening, closing and changing trades
     Trade,
-    /// Funding operations (dangerous): deposit, withdraw
+    /// Lightning deposits and withdrawals
     Funding,
 }
 
-impl ServiceGroup {
-    pub fn from_str(s: &str) -> Option<Self> {
-        match s.to_lowercase().as_str() {
-            "market" => Some(Self::Market),
-            "account" => Some(Self::Account),
-            "trade" => Some(Self::Trade),
-            "funding" => Some(Self::Funding),
-            _ => None,
-        }
-    }
+impl FromStr for ServiceGroup {
+    type Err = String;
 
-    pub fn all() -> Vec<Self> {
-        vec![Self::Market, Self::Account, Self::Trade, Self::Funding]
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "market" => Ok(Self::Market),
+            "account" => Ok(Self::Account),
+            "trade" => Ok(Self::Trade),
+            "funding" => Ok(Self::Funding),
+            _ => Err(format!(
+                "unknown service `{s}`: use market, account, trade, funding or all"
+            )),
+        }
     }
 }
 
-/// Parse service groups from comma-separated string
-pub fn parse_services(s: &str) -> Vec<ServiceGroup> {
-    if s.to_lowercase() == "all" {
-        return ServiceGroup::all();
-    }
+/// Service groups from a comma-separated list, or `all`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Services(Vec<ServiceGroup>);
 
-    s.split(',')
-        .filter_map(|part| ServiceGroup::from_str(part.trim()))
-        .collect()
+impl Services {
+    pub fn iter(&self) -> impl Iterator<Item = ServiceGroup> + '_ {
+        self.0.iter().copied()
+    }
+}
+
+impl FromStr for Services {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let s = s.to_lowercase();
+        let list = if s == "all" { "market,account,trade,funding" } else { &s };
+        list.split(',')
+            .map(|part| part.trim().parse())
+            .collect::<Result<_, _>>()
+            .map(Self)
+    }
 }
 
 #[derive(Args)]
@@ -46,11 +60,26 @@ pub struct McpArgs {
     /// Available: market, account, trade, funding
     /// Default: market,account (read-only)
     #[arg(short = 's', long = "services", default_value = "market,account")]
-    pub services: String,
+    pub services: Services,
 
-    /// Allow dangerous operations without per-call confirmation.
-    /// By default, tools like open_trade, close_trade, deposit, withdraw
-    /// require an 'acknowledged=true' parameter. This flag removes that requirement.
+    /// Send trades and withdrawals without asking the user first.
+    /// By default the server asks for approval through the MCP client, and
+    /// refuses when the client cannot ask. Only the client's own tool approval
+    /// is left with this flag.
     #[arg(long = "allow-dangerous")]
     pub allow_dangerous: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ServiceGroup, Services};
+
+    #[test]
+    fn a_misspelled_service_is_an_error() {
+        assert_eq!(
+            "market, trade".parse(),
+            Ok(Services(vec![ServiceGroup::Market, ServiceGroup::Trade]))
+        );
+        assert!("market,trades".parse::<Services>().is_err());
+    }
 }
